@@ -142,6 +142,99 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class MailItem(Base):
+    """An incoming email (Outlook or the demo inbox), its triage and the AI draft awaiting human review.
+    Drafts are never sent by the system: approval only saves a reply draft in Outlook for staff to send."""
+    __tablename__ = "mail_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(16))  # outlook / demo
+    external_id: Mapped[str | None] = mapped_column(String(400), unique=True)  # Graph message id
+    from_name: Mapped[str | None] = mapped_column(String(200))
+    from_email: Mapped[str | None] = mapped_column(String(200))
+    to_email: Mapped[str | None] = mapped_column(String(200))  # the department mailbox it was sent to
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body_text: Mapped[str] = mapped_column(Text, default="")
+    received_at: Mapped[datetime | None] = mapped_column(DateTime)
+    department: Mapped[str | None] = mapped_column(String(40))
+    request_type: Mapped[str | None] = mapped_column(String(40))
+    urgency: Mapped[str | None] = mapped_column(String(10))  # low / normal / high
+    summary: Mapped[str | None] = mapped_column(Text)
+    extracted: Mapped[dict | None] = mapped_column(JSON)
+    draft_body: Mapped[str | None] = mapped_column(Text)  # markdown shown to staff and editable
+    citations: Mapped[list | None] = mapped_column(JSON)
+    warnings: Mapped[list | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(24), default="new")  # new/drafting/drafted/approved/rejected/in_outlook_drafts/error
+    outlook_draft_id: Mapped[str | None] = mapped_column(String(400))
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    conversation_id: Mapped[str | None] = mapped_column(String(400))  # Outlook thread, to find the reply staff sent
+    final_body: Mapped[str | None] = mapped_column(Text)  # what staff actually sent (learning from edits)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    edited: Mapped[bool | None] = mapped_column(Boolean)  # did staff change the draft before sending?
+    thread_id: Mapped[int | None] = mapped_column(Integer, index=True)   # -> mail_threads (the conversation)
+    contact_id: Mapped[int | None] = mapped_column(Integer, index=True)  # -> mail_contacts (the sender)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class MailContact(Base):
+    """A person who emails the university (usually a student), identified by email address."""
+    __tablename__ = "mail_contacts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(200))
+    enrollment_no: Mapped[str | None] = mapped_column(String(40), index=True)  # latest one found in their emails
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class MailThread(Base):
+    """One conversation (an Outlook thread): the student's emails and the replies, with its topic and state."""
+    __tablename__ = "mail_threads"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_key: Mapped[str] = mapped_column(String(400), unique=True)  # Outlook conversationId, or demo-<id>
+    contact_id: Mapped[int | None] = mapped_column(ForeignKey("mail_contacts.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    mailbox: Mapped[str | None] = mapped_column(String(200))
+    department: Mapped[str | None] = mapped_column(String(40), index=True)
+    topic: Mapped[str | None] = mapped_column(String(200), index=True)  # e.g. "FAQ #15 · Rechecking/Re-revaluation"
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)  # open / answered / closed
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime)
+    first_reply_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class MailMessage(Base):
+    """Every email in a conversation, in order: IN = from the student, OUT = the reply that went out."""
+    __tablename__ = "mail_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey("mail_threads.id"), index=True)
+    mail_item_id: Mapped[int | None] = mapped_column(ForeignKey("mail_items.id"), index=True)
+    direction: Mapped[str] = mapped_column(String(4))  # in / out
+    status: Mapped[str] = mapped_column(String(24))    # received / sent / approved_not_sent (demo inbox)
+    from_email: Mapped[str | None] = mapped_column(String(200))
+    from_name: Mapped[str | None] = mapped_column(String(200))
+    to_email: Mapped[str | None] = mapped_column(String(200))
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body_text: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    details: Mapped[dict | None] = mapped_column(JSON)  # enrollment no., course code, exam date... found in it
+    edited: Mapped[bool | None] = mapped_column(Boolean)  # OUT only: did staff change the AI draft?
+
+
+class MailDraftVersion(Base):
+    """History of the reply to one email: v1 AI draft -> staff edits / re-drafts -> what was sent."""
+    __tablename__ = "mail_draft_versions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mail_item_id: Mapped[int] = mapped_column(ForeignKey("mail_items.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(16))  # ai / redraft / staff_edit / sent
+    body: Mapped[str] = mapped_column(Text, default="")
+    matched: Mapped[str | None] = mapped_column(String(300))  # which FAQ / circular it used
+    warnings: Mapped[list | None] = mapped_column(JSON)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
