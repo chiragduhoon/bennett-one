@@ -33,3 +33,9 @@ frontend/public/brand/
 
 # Slide decks (contain university photos and logos; presented from the laptop)
 *.pptx
+
+# CoE office's internal FAQ, circulars and test emails (Mail Desk CoE mode)
+data/coe/
+
+# Exported CoE emails and drafts (internal)
+CoE mail drafts*.xlsx

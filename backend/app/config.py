@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     private_dir: str = str(REPO_ROOT / "data" / "private")
     seed_dir: str = str(REPO_ROOT / "data" / "seed")
 
+    # Outlook (Microsoft Graph) for the Mail Desk. Register an app in Microsoft Entra ID with
+    # "Allow public client flows" and the delegated Mail.ReadWrite permission; Mail.Send is never requested.
+    ms_client_id: str = ""
+    ms_tenant: str = "consumers"  # "consumers" = personal Outlook.com; the university tenant id for Bennett mailboxes
+    mail_auto_sync_seconds: int = 60       # check Outlook for new mail this often while connected (0 = off)
+    mail_auto_outlook_draft: bool = True   # save each finished draft straight into Outlook Drafts (never sends)
+
     # Auth
     jwt_secret: str = "change-me-in-.env"
     jwt_expire_minutes: int = 60 * 24
