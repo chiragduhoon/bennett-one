@@ -224,7 +224,6 @@ flowchart LR
 - The claim checker is the **same model** as the writer, so it can agree with its own mistakes.
 - **Attribution can be loose.** Asked about placements "according to the annual report", the agent answered correctly but cited the placements web page instead. The `placement` intent only searches `placement` documents, and the annual report is filed as `general`.
 - **Hinglish queries aren't translated** before search, despite the schema asking for English. It works today because bge-m3 is multilingual, but it isn't guaranteed.
-- **Implicit intent in Hinglish is missed.** A logged-in student asking "kya main saare courses ke end-sem exam de sakta hu?" gets intent `exam_rules` and `uses_my_attendance: false`, so the attendance tool never runs; the English version works. The claim checker removed the model's guess, so the student saw "not found" rather than a wrong answer (found 18 Nov 2026).
 - **Fixed 18 Nov 2026:** after a correct "meets" verdict the model once added that Maths 44 was "below the threshold" and that the rule engine "may be wrong". The generate prompt now forbids contradicting a meets verdict, and marks from earlier turns count as evidence for the number check (they were triggering a false "figures could not be matched" warning).
 - The memory's follow-up detection is a heuristic, so an unrelated short message can inherit the previous topic.
 - The graph is fixed. Questions that need several dependent lookups ("compare my fee after scholarship for three programmes") rely on a single retrieval pass.
@@ -257,7 +256,7 @@ flowchart LR
 | Agent trajectory | Expected steps emitted (e.g. "Checking eligibility rules") | Visible in the UI; not yet asserted automatically |
 | End to end | Pass = all four checks; latency per question | 21/29 → 28/31 → **31/31**; median 20 s |
 
-**Honest caveat:** this question set guided development, so 31/31 means "no regressions on known questions", not a held-out score. The latest run (17 Nov 2026, after adding the Annual Report) is still 31/31.
+**Honest caveat:** this question set guided development, so 31/31 means "no regressions on known questions", not a held-out score. The latest run (18 Nov 2026, after adding the Annual Report and the two agent fixes) is still 31/31.
 
 **Launch thresholds:**
 - ≥ 90% on a fresh held-out set of 20+ questions from other students
