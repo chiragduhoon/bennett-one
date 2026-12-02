@@ -279,7 +279,10 @@ def attendance_rule(school_id: str | None) -> dict:
     return (specific or [f for f in facts if f["scope"] == "university"])[0]
 
 
-def check_attendance(course_pcts: dict[str, float], school_id: str | None = None) -> RuleResult:
+def check_attendance(course_pcts: dict[str, float], school_id: str | None = None,
+                     stated: dict[str, str] | None = None) -> RuleResult:
+    """`stated`: the student's own wording for approximate values ('below 75'). Those are reported in their words,
+    never as the internal number used for the check (74.99), which the student never said."""
     rule = attendance_rule(school_id)
     threshold = rule["value_pct"]
     superseded = [f for f in policy_facts().get("min_attendance_end_sem", []) if f.get("superseded_by") == rule["id"]]
@@ -289,6 +292,10 @@ def check_attendance(course_pcts: dict[str, float], school_id: str | None = None
         return r
     for course, pct in course_pcts.items():
         ok = float(pct) >= threshold
+        said = (stated or {}).get(course)
+        if said:
+            r.checks.append(Check(course, ok, f"{said.strip().rstrip('%')}% (as stated by the student) vs minimum {threshold}%"))
+            continue
         r.checks.append(Check(course, ok, f"{pct}% vs minimum {threshold}%"
                                           + ("" if ok else f" — short by {round(threshold - float(pct), 2)}%")))
     if any(c.passed is False for c in r.checks):
@@ -412,6 +419,14 @@ def check_refund(request_date: str | None = None, hostel_day: int | None = None)
         r.missing = r.missing or ["the date you will submit the withdrawal request"]
     r.computed["processing_time"] = (pol.get("how_to_apply") or {}).get("processing_time")
     return r
+
+
+APPROX = re.compile(r"below|less than|under|<|around|about|approx|nearly|almost|~", re.I)
+
+
+def stated_approximations(values: dict) -> dict[str, str]:
+    """The values a student gave only approximately ('below 75', 'around 70'), in their own words."""
+    return {k: str(v) for k, v in (values or {}).items() if isinstance(v, str) and APPROX.search(v)}
 
 
 def parse_percentages(values: dict) -> dict[str, float]:

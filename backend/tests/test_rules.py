@@ -234,3 +234,12 @@ def test_superseded_rules_skips_dict_topics_and_links_newer_rule():
 def test_superseded_rules_on_real_seed_data():
     out = R.superseded_rules()
     assert any(c["topic"] == "min_attendance_end_sem" and c["newer"]["value_pct"] == 75 for c in out)
+
+
+def test_approximate_attendance_is_reported_in_the_students_words():
+    # "below 75" is checked as 74.99, but the student never said 74.99: it must not appear in what the agent sees
+    att = {"Computer": "below 75", "Maths": 82}
+    rr = R.check_attendance(R.parse_percentages(att), None, stated=R.stated_approximations(att))
+    comp = next(c for c in rr.checks if c.name == "Computer")
+    assert comp.passed is False and "74.99" not in comp.detail and "below 75%" in comp.detail
+    assert rr.status == R.NOT_MET and next(c for c in rr.checks if c.name == "Maths").passed is True

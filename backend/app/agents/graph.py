@@ -34,7 +34,8 @@ INTENT_CATEGORIES = {
     "attendance": ["attendance", "academic_rules", "exam"], "exam_rules": ["exam", "academic_rules", "attendance"],
     "academic_rules": ["academic_rules", "exam", "attendance"], "calendar": ["calendar"],
     "hostel": ["hostel", "fees", "student_life"], "conduct": ["conduct", "academic_rules"],
-    "placement": ["placement"], "letter": ["forms", "academic_rules", "attendance"], "general": None,
+    "placement": ["placement", "general"],  # "general" holds the Annual Report (recruiters, packages, placement stats)
+    "letter": ["forms", "academic_rules", "attendance"], "general": None,
 }
 
 UNDERSTAND_SCHEMA = json.dumps({
@@ -389,6 +390,15 @@ def _validate(state: AgentState) -> AgentState:
                 _emit(state, "step", "Reading the official academic calendar")
                 out["facts"] = {**(out.get("facts") or {}), "calendar_events": evs}
         if intent in ("attendance", "exam_rules"):
+            # Always carry the governing rule, so older school rulebooks quoting 70% (superseded by the
+            # 2022 university-wide notification) are never presented as current, even without numbers to check.
+            gov = R.attendance_rule(prof.get("school"))
+            old = [f for f in R.policy_facts().get("min_attendance_end_sem", []) if f.get("superseded_by") == gov["id"]]
+            out["facts"] = {**(out.get("facts") or {}), "attendance_rule": {
+                "minimum_pct": gov["value_pct"], "applies_to": gov["scope"], "effective_from": gov.get("effective_from"),
+                "source": gov["source"],
+                "superseded": [{"rule": f["source"]["title"], "said_pct": f["value_pct"]} for f in old],
+                "note": "Any school rulebook or older document stating a different minimum attendance is superseded by this rule."}}
             att = u.get("attendance") or {}
             if not att and (u.get("uses_my_attendance") or re.search(r"\bmy\b.*\battendance\b|\battendance\b.*\bmy\b|\bmy courses\b", state["question"].lower())):
                 pa = prof.get("attendance") or {}
@@ -397,7 +407,7 @@ def _validate(state: AgentState) -> AgentState:
                 att = {f"{names.get(code, code)} ({code})": v for code, v in raw.items()}
             if att:
                 _emit(state, "step", "Checking attendance rules")
-                rr = R.check_attendance(R.parse_percentages(att), prof.get("school"))
+                rr = R.check_attendance(R.parse_percentages(att), prof.get("school"), stated=R.stated_approximations(att))
                 out["rule_result"] = rr.to_dict()
                 out["status"] = rr.status
     return out
@@ -437,6 +447,10 @@ def generate(state: AgentState) -> AgentState:
                 "missing. After the letter, add a short note citing any relevant policy [S#].")
     else:
         task = "Answer the question."
+    if (state.get("facts") or {}).get("attendance_rule"):
+        task += ("\nATTENDANCE: the governing minimum is STRUCTURED DATA attendance_rule [DATA]. Any source that states a "
+                 "different minimum (e.g. a school rulebook saying 70%) is older and superseded: never present it as the "
+                 "current rule; if you mention it, say it was superseded by the university-wide notification.")
     if (state.get("facts") or {}).get("calendar_events"):
         task += ("\nCALENDAR: use STRUCTURED DATA calendar_events as the authority for dates. Give each relevant event as a "
                  "range 'from → to' with weekday-free dates like 10 Dec 2026, include closely related events (e.g. practicals, "
@@ -661,7 +675,7 @@ def verify(state: AgentState) -> AgentState:
         for i, h in enumerate(hits, 1):
             if h.title and len(h.title) > 8 and h.title.lower()[:40] in low:
                 cites.append({"tag": f"S{i}", **h.citation()})
-    for key in ("hostel_rules", "admission_deadline", "refund_policy", "scholarship_policy"):
+    for key in ("attendance_rule", "hostel_rules", "admission_deadline", "refund_policy", "scholarship_policy"):
         f = (state.get("facts") or {}).get(key)
         if f and f.get("source", {}).get("url") and f["source"]["url"] not in {c.get("url") for c in cites}:
             cites.append({"tag": "DATA", "title": f["source"]["title"], "url": f["source"]["url"], "page": f["source"].get("page")})
