@@ -9,4 +9,9 @@ if (-not $gpuHost -and (Test-Path $envFile)) {
 if (-not $gpuHost) { Write-Error "Set GPU_SSH_HOST in backend/.env (an SSH host alias for the GPU server)."; exit 1 }
 
 Write-Host "GPU tunnel: localhost:11435 -> $gpuHost:11434 (keep open)"
-ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 11435:localhost:11434 $gpuHost
+# Reconnects automatically if the network drops (Wi-Fi change, sleep, server restart).
+while ($true) {
+  ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -L 11435:localhost:11434 $gpuHost
+  Write-Host "$(Get-Date -Format HH:mm:ss) tunnel closed (exit $LASTEXITCODE); reconnecting in 5 s..."
+  Start-Sleep -Seconds 5
+}
