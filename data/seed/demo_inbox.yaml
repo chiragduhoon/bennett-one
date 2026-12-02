@@ -1,0 +1,126 @@
+# Sample student emails for the Mail Desk demo (fictional senders, realistic requests).
+# to_email = the department mailbox the student wrote to (see mail_routing.yaml); it decides who sees the email.
+emails:
+  - from_name: Riya Sharma
+    from_email: riya.sharma.applicant@example.com
+    to_email: admissions@bennett.demo
+    subject: Eligibility for B.Tech CSE
+    body: |
+      Dear Sir/Madam,
+      I scored Physics 78, Chemistry 70, Maths 85 and English 88 in my Class 12 (CBSE).
+      Am I eligible for B.Tech Computer Science Engineering at Bennett? What is the minimum percentage required?
+      Thank you,
+      Riya
+
+  - from_name: Arjun Mehta
+    from_email: arjun.mehta@example.com
+    to_email: finance@bennett.demo
+    subject: Refund if I withdraw admission
+    body: |
+      Hello,
+      I took admission in B.Tech this year but I have got a seat elsewhere. If I withdraw on 15 October 2026,
+      how much of my fee will be refunded?
+      Regards, Arjun
+
+  - from_name: Sneha Gupta
+    from_email: sneha.g@example.com
+    to_email: examinations@bennett.demo
+    subject: minimum attendance for end sem
+    body: |
+      Respected Sir,
+      end sem ke liye minimum attendance kitni chahiye? I have around 72% in one subject.
+      Thanks
+
+  - from_name: Karan Verma
+    from_email: karan.verma@example.com
+    to_email: housekeeping@bennett.demo
+    subject: AC not working in my room
+    body: |
+      Hi,
+      The AC in my hostel room B-204 (Boys Hostel B) has not been cooling since yesterday night and it is making a loud noise.
+      Please send someone to check it.
+      Karan Verma, E22CSEU0456
+
+  - from_name: Priya Nair
+    from_email: priya.nair@example.com
+    to_email: housekeeping@bennett.demo
+    subject: Washroom cleaning complaint
+    body: |
+      Dear Housekeeping team,
+      The washroom on the 3rd floor of Girls Hostel C has not been cleaned for two days and the dustbins are overflowing.
+      Kindly look into this.
+      Priya Nair, Room C-312
+
+  - from_name: Rahul Singh
+    from_email: rahul.singh@example.com
+    to_email: it.helpdesk@bennett.demo
+    subject: Cannot log in to ERP
+    body: |
+      Hello IT team,
+      I am unable to log in to the ERP portal since this morning. It says "invalid credentials" even after I reset my password.
+      My enrollment number is E23BBAU0112. I need to submit my course registration today.
+      Thanks, Rahul
+
+  - from_name: Ananya Iyer
+    from_email: ananya.iyer@example.com
+    to_email: it.helpdesk@bennett.demo
+    subject: Campus Wi-Fi not connecting on laptop
+    body: |
+      Hi,
+      My laptop (Windows 11) is not connecting to the campus Wi-Fi in the library. My phone connects fine.
+      Can you help? Student ID E24SOAIU0231.
+
+  - from_name: Vikram Rao
+    from_email: vikram.rao@example.com
+    to_email: dean.office@bennett.demo
+    subject: Request for appointment with the Dean
+    body: |
+      Respected Dean Sir,
+      I am a final-year B.Tech AI student and I would like to meet you to discuss setting up a student AI club on campus.
+      Could you please let me know a convenient time this week?
+      Regards,
+      Vikram Rao, E22SOAIU0089
+
+  - from_name: Meera Joshi
+    from_email: meera.joshi@example.com
+    to_email: faculty.office@bennett.demo
+    subject: Letter of recommendation request
+    body: |
+      Dear Professor,
+      I am applying for a summer research internship at IISc and the deadline is 30 November.
+      Would you be willing to write a letter of recommendation for me? I took your Machine Learning course last semester.
+      Thank you,
+      Meera Joshi
+
+  - from_name: Aditya Kumar
+    from_email: aditya.k@example.com
+    to_email: admissions@bennett.demo
+    subject: Scholarship for JEE percentile
+    body: |
+      Hello,
+      I have 93 percentile in JEE Main. How much scholarship will I get for B.Tech CSE at Bennett, and does it continue in second year?
+      Aditya
+
+  - from_name: Neha Agarwal
+    from_email: neha.agarwal@example.com
+    to_email: housekeeping@bennett.demo
+    subject: Kettle in hostel room
+    body: |
+      Hi,
+      Am I allowed to keep an electric kettle in my hostel room? I want to make tea at night.
+      Neha
+
+  - from_name: Anonymous student
+    from_email: student.concern@example.com
+    to_email: housekeeping@bennett.demo
+    subject: Seniors are harassing me
+    body: |
+      Some seniors in my hostel are ragging me every night and forcing me to do things. I am scared to tell anyone.
+      Please help.
+
+  - from_name: Chirag Duhoon
+    from_email: a24ariu0010@bennett.edu.in
+    to_email: placements@bennett.demo
+    subject: Upcoming placement companies
+    body: |
+      I want to inquire about the upcoming companies for placements here.

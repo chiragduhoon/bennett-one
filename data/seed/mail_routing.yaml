@@ -1,0 +1,63 @@
+# Mail Desk routing. Each department has its OWN mailbox: an email belongs to the department whose
+# mailbox it was sent to, and that department's staff see only their own mailbox.
+# `mailbox` = the department's email address (demo addresses here; the real ones are a config change).
+# A staff account with the same address is created for each department (password: bennett123 in the demo).
+# Any other address is a SHARED inbox (e.g. the connected Outlook test mailbox, bennettone.hostel@outlook.com):
+# there the AI reads each email and decides which department it belongs to.
+departments:
+  admissions:
+    team: Admissions Office
+    mailbox: admissions@bennett.demo
+    signature: "Admissions Office\nBennett University, Greater Noida"
+  academics_exams:
+    team: Office of the Controller of Examinations
+    mailbox: examinations@bennett.demo
+    # The real Outlook test address that acts as the CoE inbox in the live demo (an alias on the connected
+    # Microsoft account).
+    aliases: [bennettone.coe@outlook.com]
+    # Office mode: every email to this mailbox is checked "is it ours?", then answered with the CoE's own FAQ
+    # (their Excel, verbatim) or circulars (quoted), or redirected to the right office. data/coe/ is git-ignored.
+    faq_file: data/coe/FAQ.xlsx
+    notices_dir: data/coe/notices
+    # verified from the CoE's own circular on communication hours
+    public_contact: coeoffice@bennett.edu.in
+    closing: "With Regards,"
+    # expressive = a warmer, clearer rewrite of the office's answer (facts checked against it; the exact wording is
+    # kept for staff and used if a check fails). verbatim = the office's FAQ / circular text exactly as written.
+    reply_style: expressive
+    # false = a question with no FAQ / circular answer gets a holding reply for staff to answer (replies come only
+    # from the office's own material). true = try an answer from official university documents (cited) instead.
+    answer_from_documents: false
+    signature: "Office of the Controller of Examinations\nBennett University, Greater Noida\ncoeoffice@bennett.edu.in · 0120-7199373 (Mon–Fri, 9:00 AM–5:30 PM)"
+  fees_scholarships:
+    team: Finance & Scholarships Office
+    mailbox: finance@bennett.demo
+    signature: "Finance & Scholarships Office\nBennett University, Greater Noida"
+  hostel_housekeeping:
+    team: Hostel & Housekeeping Office
+    mailbox: housekeeping@bennett.demo
+    signature: "Hostel & Housekeeping Office\nBennett University, Greater Noida"
+  it_helpdesk:
+    team: IT Helpdesk
+    mailbox: it.helpdesk@bennett.demo
+    signature: "IT Helpdesk\nBennett University, Greater Noida"
+  placements:
+    team: Placement Cell
+    mailbox: placements@bennett.demo
+    signature: "Placement Cell\nBennett University, Greater Noida"
+  dean_office:
+    team: Office of the Dean
+    mailbox: dean.office@bennett.demo
+    signature: "Office of the Dean\nBennett University, Greater Noida"
+  faculty:
+    team: Faculty office
+    mailbox: faculty.office@bennett.demo
+    signature: "Faculty Office\nBennett University, Greater Noida"
+  safety_urgent:
+    team: Anti-Ragging Cell / Student Welfare (urgent)
+    mailbox: student.welfare@bennett.demo
+    signature: "Student Welfare Office\nBennett University, Greater Noida"
+  other:
+    team: Student Helpdesk
+    mailbox: helpdesk@bennett.demo
+    signature: "Student Helpdesk\nBennett University, Greater Noida"
