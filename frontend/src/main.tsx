@@ -12,6 +12,8 @@ import Eligibility from "./pages/Eligibility";
 import Dashboard from "./pages/Dashboard";
 import Policies from "./pages/Policies";
 import Admin from "./pages/Admin";
+import MailDesk from "./pages/MailDesk";
+import MailRecords from "./pages/MailRecords";
 import Login from "./pages/Login";
 
 // University logos/photos live in public/brand/, which is not committed (official brand assets).
@@ -41,6 +43,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="policies" element={<Policies />} />
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="admin" element={<Admin />} />
+            <Route path="mail" element={<MailDesk />} />
+            <Route path="mail/records" element={<MailRecords />} />
             <Route path="login" element={<Login />} />
           </Route>
         </Routes>

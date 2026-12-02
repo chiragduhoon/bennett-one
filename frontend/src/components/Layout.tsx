@@ -23,7 +23,14 @@ const NAV_BY_ROLE: Record<string, { to: string; label: string }[]> = {
     { to: "/calendar", label: "Calendar & Exams" },
     { to: "/policies", label: "Policies" },
   ],
+  staff: [
+    { to: "/mail", label: "Mail Desk" },
+    { to: "/mail/records", label: "Mail Records" },
+    { to: "/policies", label: "Document Library" },
+  ],
   admin: [
+    { to: "/mail", label: "Mail Desk" },
+    { to: "/mail/records", label: "Mail Records" },
     { to: "/admin", label: "Admin Console" },
     { to: "/policies", label: "Document Library" },
     { to: "/programmes", label: "Programmes" },
@@ -54,7 +61,7 @@ export default function Layout() {
           </Link>
           <nav className="ml-auto hidden items-center gap-1 lg:flex">
             {links.map(l => (
-              <NavLink key={l.to} to={l.to} className={({ isActive }) =>
+              <NavLink key={l.to} to={l.to} end className={({ isActive }) =>
                 `whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${isActive ? "bg-bu-blue/10 text-bu-blue" : "text-slate-600 hover:text-bu-blue"}`}>
                 {l.label}
               </NavLink>
@@ -68,7 +75,7 @@ export default function Layout() {
               <div className="flex items-center gap-2">
                 <div className="hidden whitespace-nowrap text-right leading-tight xl:block">
                   <div className="text-sm font-semibold">{me.name}</div>
-                  <div className="text-[11px] text-slate-500">{me.role === "student" ? `${me.school} · Sem ${me.semester}` : me.role}</div>
+                  <div className="text-[11px] text-slate-500">{me.role === "student" ? `${me.school} · Sem ${me.semester}` : me.role === "staff" ? (me as { mailbox?: string }).mailbox : me.role}</div>
                 </div>
                 <button onClick={() => { logout(); nav("/"); }} className="btn-ghost px-2.5" title="Sign out"><LogOut size={16} /></button>
               </div>
@@ -79,7 +86,7 @@ export default function Layout() {
         {open && (
           <nav className="border-t border-slate-100 px-4 py-2 lg:hidden">
             {[...links, { to: "/chat", label: "Ask Bennett ONE" }].map(l => (
-              <NavLink key={l.to} to={l.to} onClick={() => setOpen(false)} className="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{l.label}</NavLink>
+              <NavLink key={l.to} to={l.to} end onClick={() => setOpen(false)} className="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{l.label}</NavLink>
             ))}
           </nav>
         )}

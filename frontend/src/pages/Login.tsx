@@ -3,7 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { LogIn } from "lucide-react";
 import { useAuth } from "../lib/auth";
 
-const DEMO = [["Student (SoAI, Sem 5)", "student@bennett.demo", "/dashboard"], ["Administrator", "admin@bennett.demo", "/admin"]] as const;
+const DEMO = [["Student (SoAI, Sem 5)", "student@bennett.demo", "/dashboard"], ["Administrator", "admin@bennett.demo", "/admin"],
+  ["Staff · Housekeeping mailbox", "housekeeping@bennett.demo", "/mail"], ["Staff · Dean's office mailbox", "dean.office@bennett.demo", "/mail"],
+  ["Staff · IT Helpdesk mailbox", "it.helpdesk@bennett.demo", "/mail"]] as const;
 
 export default function Login() {
   const { login } = useAuth();

@@ -21,6 +21,22 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   get: <T,>(p: string) => req<T>(p),
   post: <T,>(p: string, body: unknown) => req<T>(p, { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
+  del: <T,>(p: string) => req<T>(p, { method: "DELETE" }),
+  /** Fetch a file with the login token and return a temporary browser URL for it. */
+  async blobUrl(p: string) {
+    const r = await fetch(`/api${p}`, { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} });
+    if (!r.ok) throw new Error(r.statusText);
+    return URL.createObjectURL(await r.blob());
+  },
+  /** Download a file the API generates (e.g. an Excel export), with the login token. */
+  async download(p: string, filename: string) {
+    const r = await fetch(`/api${p}`, { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const url = URL.createObjectURL(await r.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 };
 
 export type Citation = { tag: string; chunk_id?: number; title: string; page?: number | null; section?: string | null;
