@@ -358,6 +358,305 @@ def audit(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
             for a in db.query(AuditLog).order_by(AuditLog.id.desc()).limit(200)]
 
 
+# ------------------------------------------------------------------------------------------ mail desk
+# AI-drafted replies to student emails. A person reviews every draft; approval only saves a reply draft
+# in Outlook (the app never has the Mail.Send permission).
+from app.mail import outlook as mail_outlook  # noqa: E402
+from app.mail import service as mail  # noqa: E402
+
+
+class ApproveIn(BaseModel):
+    body: str
+
+
+def require_mail_user(user: User | None = Depends(current_user)) -> User:
+    """Department staff (only their own mailbox) or the admin (all mailboxes, for set-up)."""
+    if not user or user.role not in ("admin", "staff"):
+        raise HTTPException(403, "Mail Desk is for university staff")
+    return user
+
+
+def _scope(user: User) -> str | None:
+    """The one department this user may see; None = admin (all departments)."""
+    if user.role == "admin":
+        return None
+    dept = (user.profile or {}).get("department")
+    if not dept:
+        raise HTTPException(403, "No mailbox assigned to this account")
+    return dept
+
+
+def _owned(item_id: int, user: User) -> dict:
+    """Fetch an email only if it belongs to the user's department. Another department's email is 'not found'."""
+    item = mail.get_item(item_id)
+    scope = _scope(user)
+    if not item or (scope and item.get("department") != scope):
+        raise HTTPException(404, "Email not found")
+    return item
+
+
+@app.on_event("startup")
+def mail_desk_resume():
+    try:
+        mail.resume_pending()
+    except Exception:
+        pass  # database not ready yet: the Mail Desk will retry when first used
+    mail.start_auto_sync()  # checks Outlook every minute while connected; drafts go straight to Outlook Drafts
+
+
+@app.get("/api/mail/status")
+def mail_status(user: User = Depends(require_mail_user)):
+    scope = _scope(user)
+    s = get_settings()
+    return {**mail_outlook.status(), "scope": scope, "mailbox": (user.profile or {}).get("mailbox"),
+            "team": (user.profile or {}).get("team"), "auto_sync_seconds": s.mail_auto_sync_seconds,
+            "auto_outlook_draft": s.mail_auto_outlook_draft, "auto": mail.auto_state}
+
+
+@app.get("/api/mail")
+def mail_list(department: str | None = None, user: User = Depends(require_mail_user)):
+    scope = _scope(user)
+    return mail.list_items(scope or department)
+
+
+def _offices(user: User) -> list[str]:
+    """Departments with their own standard replies that this user may look at."""
+    from app.mail import drafter
+    scope = _scope(user)
+    return [d for d in drafter.routing() if drafter.office_mode(d) and (scope is None or d == scope)]
+
+
+@app.get("/api/mail/quality")
+def mail_quality(user: User = Depends(require_mail_user)):
+    from app.mail import learning
+    return learning.quality(_scope(user))
+
+
+@app.get("/api/mail/conflicts")
+def mail_conflicts(refresh: bool = False, user: User = Depends(require_mail_user)):
+    from app.mail import drafter, learning
+    out = []
+    for d in _offices(user):
+        t = drafter.team(d)
+        data = (learning.run_conflicts(t["faq_file"], t["notices_dir"]) if refresh
+                else learning.conflicts(t["faq_file"], t["notices_dir"]))
+        out.append({"department": d, "team": t["team"], **data})
+    return out
+
+
+# ---- circulars: staff upload a photo / PDF / text circular, check the extracted text, publish it for replies
+def _office_team(user: User, department: str) -> dict:
+    from app.mail import drafter
+    offices = _offices(user)
+    dept = department or (offices[0] if len(offices) == 1 else "")
+    if dept not in offices:
+        raise HTTPException(403 if department else 400, "Choose an office with its own circulars")
+    t = drafter.team(dept)
+    if not t.get("notices_dir"):
+        raise HTTPException(400, "This office has no circulars folder")
+    return {**t, "department": dept}
+
+
+@app.get("/api/mail/circulars")
+def circulars_list(department: str = "", user: User = Depends(require_mail_user)):
+    from app.mail import circulars
+    t = _office_team(user, department)
+    return {"department": t["department"], "team": t["team"], **circulars.listing(t["notices_dir"])}
+
+
+@app.post("/api/mail/circulars")
+async def circulars_upload(file: UploadFile = File(...), department: str = Form(""), user: User = Depends(require_mail_user),
+                           db: Session = Depends(get_db)):
+    from app.mail import circulars
+    t = _office_team(user, department)
+    data = await file.read()
+    try:
+        rec = circulars.upload(t["notices_dir"], file.filename or "upload", data, t["team"], user.email)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    db.add(AuditLog(user_id=user.id, action="circular_uploaded", detail={"file": file.filename, "id": rec["id"]}))
+    db.commit()
+    return rec
+
+
+@app.get("/api/mail/circulars/pending/{pid}")
+def circulars_pending(pid: str, department: str = "", user: User = Depends(require_mail_user)):
+    from app.mail import circulars
+    t = _office_team(user, department)
+    try:
+        return circulars.get_pending(t["notices_dir"], pid)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(404, "Upload not found") from e
+
+
+@app.get("/api/mail/circulars/pending/{pid}/original")
+def circulars_original(pid: str, department: str = "", user: User = Depends(require_mail_user)):
+    from fastapi.responses import FileResponse
+    from app.mail import circulars
+    t = _office_team(user, department)
+    try:
+        rec = circulars.get_pending(t["notices_dir"], pid)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(404, "Upload not found") from e
+    return FileResponse(circulars.original_path(t["notices_dir"], rec), filename=rec["filename"])
+
+
+class PublishIn(BaseModel):
+    title: str
+    relates_to: str = ""
+    issued: str = ""
+    valid_until: str = ""
+    after_expiry: str = "skip"
+    sections: list[dict]
+
+
+@app.post("/api/mail/circulars/pending/{pid}/publish")
+def circulars_publish(pid: str, body: PublishIn, department: str = "", user: User = Depends(require_mail_user),
+                      db: Session = Depends(get_db)):
+    from app.mail import circulars
+    t = _office_team(user, department)
+    try:
+        name = circulars.publish(t["notices_dir"], pid, body.model_dump(), user.email)
+    except KeyError as e:
+        raise HTTPException(404, "Upload not found") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    db.add(AuditLog(user_id=user.id, action="circular_published", detail={"file": name, "title": body.title}))
+    db.commit()
+    return {"file": name}
+
+
+@app.delete("/api/mail/circulars/pending/{pid}")
+def circulars_discard(pid: str, department: str = "", user: User = Depends(require_mail_user)):
+    from app.mail import circulars
+    t = _office_team(user, department)
+    try:
+        circulars.discard(t["notices_dir"], pid)
+    except ValueError as e:
+        raise HTTPException(404, "Upload not found") from e
+    return {"ok": True}
+
+
+@app.post("/api/mail/circulars/{file}/archive")
+def circulars_archive(file: str, department: str = "", user: User = Depends(require_mail_user), db: Session = Depends(get_db)):
+    from app.mail import circulars
+    t = _office_team(user, department)
+    try:
+        circulars.archive(t["notices_dir"], file)
+    except KeyError as e:
+        raise HTTPException(404, "Circular not found") from e
+    db.add(AuditLog(user_id=user.id, action="circular_archived", detail={"file": file}))
+    db.commit()
+    return {"ok": True}
+
+
+# ---- the mail record: conversations by student and topic (staff see only their own department)
+@app.get("/api/mail/records")
+def mail_records(q: str = "", status: str = "", topic: str = "", date_from: str = "", date_to: str = "",
+                 overdue: bool = False, department: str = "", user: User = Depends(require_mail_user)):
+    from app.mail import records
+    return records.search(_scope(user) or department or None, q=q, status=status, topic=topic, date_from=date_from,
+                          date_to=date_to, overdue=overdue)
+
+
+@app.get("/api/mail/stats")
+def mail_stats(weeks: int = 8, department: str = "", user: User = Depends(require_mail_user)):
+    from app.mail import records
+    return records.stats(_scope(user) or department or None, weeks=max(1, min(weeks, 52)))
+
+
+@app.get("/api/mail/export.xlsx")
+def mail_export(q: str = "", status: str = "", topic: str = "", date_from: str = "", date_to: str = "",
+                overdue: bool = False, department: str = "", user: User = Depends(require_mail_user)):
+    from datetime import datetime
+    from fastapi.responses import Response
+    from app.mail import records
+    data = records.export_xlsx(_scope(user) or department or None, q=q, status=status, topic=topic,
+                               date_from=date_from, date_to=date_to, overdue=overdue)
+    name = f"mail-records-{datetime.now():%Y-%m-%d}.xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+class CorrectIn(BaseModel):
+    label: str
+
+
+@app.get("/api/mail/{item_id}/options")
+def mail_options(item_id: int, user: User = Depends(require_mail_user)):
+    from app.mail import drafter
+    item = _owned(item_id, user)
+    if not drafter.office_mode(item.get("department")):
+        return {}
+    return mail.office_options(item["department"])
+
+
+@app.post("/api/mail/{item_id}/correct")
+def mail_correct(item_id: int, body: CorrectIn, user: User = Depends(require_mail_user)):
+    _owned(item_id, user)
+    try:
+        mail.correct(item_id, body.label, user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/mail/{item_id}/history")
+def mail_history(item_id: int, user: User = Depends(require_mail_user)):
+    from app.mail import records
+    _owned(item_id, user)
+    h = records.history(item_id)
+    scope = _scope(user)
+    if scope:  # a student's conversations with OTHER departments stay private to those departments
+        h["other_threads"] = [o for o in h["other_threads"] if o["department"] == scope]
+    return h
+
+
+@app.get("/api/mail/{item_id}")
+def mail_get(item_id: int, user: User = Depends(require_mail_user)):
+    return _owned(item_id, user)
+
+
+@app.post("/api/mail/demo")
+def mail_demo(reset: bool = False, admin: User = Depends(require_admin)):
+    n = mail.reset_demo(admin.id) if reset else mail.load_demo(admin.id)
+    return {"added": n}
+
+
+@app.post("/api/mail/sync")
+def mail_sync(admin: User = Depends(require_admin)):
+    try:
+        return {"added": mail.sync_outlook(admin.id)}
+    except mail_outlook.NotConnected as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Outlook sync failed: {e}")
+
+
+@app.post("/api/mail/{item_id}/redraft")
+def mail_redraft(item_id: int, user: User = Depends(require_mail_user)):
+    _owned(item_id, user)
+    mail.redraft(item_id, user.id)
+    return {"ok": True}
+
+
+@app.post("/api/mail/{item_id}/approve")
+def mail_approve(item_id: int, body: ApproveIn, user: User = Depends(require_mail_user)):
+    _owned(item_id, user)
+    try:
+        return mail.approve(item_id, body.body, user.id)
+    except mail_outlook.NotConnected as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Could not save the draft in Outlook: {e}")
+
+
+@app.post("/api/mail/{item_id}/reject")
+def mail_reject(item_id: int, user: User = Depends(require_mail_user)):
+    _owned(item_id, user)
+    return mail.reject(item_id, user.id)
+
+
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)):
     db.execute(text("select 1"))
