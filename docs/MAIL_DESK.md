@@ -66,6 +66,26 @@ faithfulness and handling.
 `data/coe/eval/real_emails.xlsx`: fill it with 30–50 past CoE emails (names removed) and the reply the office
 sent, then run `--set real`.
 
+**Updating the FAQ (no programmer needed):** *Mail Records → FAQ*. Staff edit, add or delete an answer, or upload a
+whole new Excel (checked before it is used), and can download the current one. The Excel stays the single source:
+the website rewrites `data/coe/FAQ.xlsx`, and the next email uses the change (no restart). Every change first saves
+the previous version in `data/coe/faq_history/` (*Earlier versions → Go back to this*). FAQ numbers never change; a
+new FAQ gets the next free number. *Try a question* drafts a reply to a sample email with the current FAQ, without
+saving or sending anything. Each change is in the audit log and the run log. Code: `backend/app/mail/faq_admin.py`.
+
+**The FAQ as a shared Excel (OneDrive / SharePoint):** the office keeps its FAQ Excel in OneDrive or SharePoint and
+edits it there, in Excel, like any file. Every minute the server checks the file's version; when it changed, the new
+file is checked (question and reply columns, at least one FAQ), the current FAQ is backed up, and the new one is used
+from the next email on. A file that fails the check is not used: the last good FAQ stays and the problem is shown on
+the FAQ page and in the run log. Read-only: nothing is written back. Set it up:
+1. Put the Excel in the mailbox account's OneDrive (or share it with that account from SharePoint / another OneDrive).
+2. In `backend/.env`: `FAQ_SHARED_URLS={"academics_exams": "BENNETT ONE FAQ/FAQ.xlsx"}` (a path in the signed-in
+   account's OneDrive) or `{"academics_exams": "https://...sharing link..."}`. Kept out of git.
+3. Sign in once with file access: `uv run python -m app.mail.outlook login --files` (adds `Files.Read.All`, read-only;
+   for a Bennett mailbox, IT grants it together with `Mail.ReadWrite`). Without it the mail part still works.
+While a shared Excel is set, the FAQ page shows its link, when the last change was used and who saved it, and a
+**Check now** button; editing on the website is switched off (it would be overwritten). Code: `backend/app/mail/faq_remote.py`.
+
 **Adding a new circular (no programmer needed):** *Mail Records → Circulars → Upload circular*. A photo, a PDF
 (typed or scanned) or a text file. The text is read on our own server: PDF text directly, photos and scanned pages
 with offline OCR (RapidOCR), so the circular never leaves the university. The AI then splits it into the circular's
@@ -76,6 +96,21 @@ Nothing uploaded is used until a person publishes it. Sections whose words are n
 and so is every OCR read (check names, dates and numbers). After its "valid until" date a circular is no longer
 quoted; **Stop using** moves it to the archive. Code: `backend/app/mail/circulars.py`; files are stored in
 `data/coe/notices/` (published), `pending/`, `originals/` and `archived/`.
+
+## Run log (shared folder)
+Every step for every email is written as one line to a **shared folder**, so it can be followed from any laptop
+without logging in to the server: received → how it was read (FAQ / circular / redirect / holding reply, and which
+one) → drafted (time taken) → saved in Outlook Drafts → approved / edited / sent by staff, plus every error (Outlook
+connection, AI server, saving a draft). A repeated error is written once, then "working again" when it recovers.
+```
+2026-12-02 18:16:08  #49   DRAFTING   "Concern regarding the admit card" from <student name>
+2026-12-02 18:16:31  #49   READ AS    office_faq · department academics_exams · used: FAQ #2, How to Download the Admit Card, ...
+2026-12-02 18:16:31  #49   DRAFTED    in 23 s · 4 note(s) for staff
+2026-12-02 18:16:36  #49   OUTLOOK    draft saved in Outlook Drafts (automatic)
+```
+Folder: `MAIL_LOG_DIR` in `backend/.env` (a network share or a synced OneDrive / Google Drive folder); by default
+`OneDrive/BENNETT ONE logs` on the computer running the backend. One file per day (`mail-YYYY-MM-DD.log`). Only
+names, subjects and decisions are written, never email addresses or email text. Code: `backend/app/mail/runlog.py`.
 
 ## The mail record (database)
 Every email and every reply is stored in PostgreSQL, organised so it can be searched and reported on:

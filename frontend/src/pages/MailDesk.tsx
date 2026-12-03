@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, CheckCircle2, ChevronDown, History, Eye, FileText, Inbox, Loader2, Mail, PencilLine, RefreshCw, RotateCcw, ShieldAlert, XCircle } from "lucide-react";
 import { api, type Citation } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { MAIL_ONLY } from "../lib/mode";
 
 type MailRow = { id: number; source: string; from_name: string | null; from_email: string | null; to_email: string | null; subject: string;
   received_at: string | null; department: string | null; request_type: string | null; urgency: string | null;
@@ -145,7 +146,8 @@ export default function MailDesk() {
 
       {admin && <div className="mt-5 flex flex-wrap items-center gap-2">
         <button className="btn-primary" disabled={!status?.connected || !!busy} onClick={() => act("sync", () => api.post<{ added: number }>("/mail/sync", {}), "Checked Outlook for new emails.")}>
-          {busy === "sync" ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} Sync Outlook</button>
+          {busy === "sync" ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} {MAIL_ONLY ? "Check for new email now" : "Sync Outlook"}</button>
+        {!MAIL_ONLY && <>
         <button className="btn bg-white ring-1 ring-slate-200" disabled={!!busy} onClick={() => act("demo", () => api.post("/mail/demo", {}), "Demo inbox loaded; drafts appear as they are written.")}>
           <Inbox size={15} /> Load demo inbox</button>
         <button className="btn bg-white ring-1 ring-slate-200" disabled={!!busy} onClick={() => act("reset", () => api.post("/mail/demo?reset=true", {}), "Demo inbox reset.")}>
@@ -153,14 +155,14 @@ export default function MailDesk() {
         <select className="input ml-auto w-56" value={dept} onChange={e => setDept(e.target.value)}>
           <option value="">All departments</option>
           {Object.entries(DEPT).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-        </select>
+        </select></>}
       </div>}
       {msg && <p className="mt-2 text-sm text-slate-600">{msg}</p>}
       {working && <p className="mt-2 flex items-center gap-2 text-sm text-sky-700"><Loader2 size={14} className="animate-spin" /> Drafting replies on the campus GPU…</p>}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="card max-h-[75vh] divide-y divide-slate-100 overflow-y-auto">
-          {rows.length === 0 && <div className="p-6 text-sm text-slate-500">No emails yet. Load the demo inbox or sync Outlook.</div>}
+          {rows.length === 0 && <div className="p-6 text-sm text-slate-500">{MAIL_ONLY ? "No emails yet. New emails appear here within a minute." : "No emails yet. Load the demo inbox or sync Outlook."}</div>}
           {rows.map(r => {
             const d = DEPT[r.department || ""]; const s = STATUS[r.status] || STATUS.new;
             return (

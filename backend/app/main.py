@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 import yaml
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -28,8 +28,31 @@ from app.db.models import (AdmissionCriteria, AuditLog, ChatMessage, Chunk, Conf
 from app.db.session import get_db
 from app.rules import engine as R
 
+_MAIL_ONLY = bool(get_settings().mail_only_office)
 app = FastAPI(title="BENNETT ONE API", version="0.1.0",
-              description="University intelligence platform for Bennett University — grounded, cited answers.")
+              description="University intelligence platform for Bennett University — grounded, cited answers.",
+              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _MAIL_ONLY else {}))
+
+# Mail-only deployment (one office): only the mail part of the API exists; everything else answers 404.
+_MAIL_PATHS = ("/api/mail", "/api/auth/", "/api/me", "/api/health")
+
+
+@app.middleware("http")
+async def mail_only_guard(request, call_next):
+    from fastapi.responses import JSONResponse
+    path = request.url.path
+    if _MAIL_ONLY and path.startswith("/api") and not path.startswith(_MAIL_PATHS):
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    resp = await call_next(request)
+    # browser safety: no framing (clickjacking), no MIME sniffing, no referrer leaks, no caching of private data
+    h = getattr(resp, "headers", None)
+    if h is not None:
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("Referrer-Policy", "no-referrer")
+        if path.startswith("/api"):
+            h.setdefault("Cache-Control", "no-store")
+    return resp
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 bearer = HTTPBearer(auto_error=False)
@@ -73,6 +96,13 @@ def require_admin(user: User | None = Depends(current_user)) -> User:
     return user
 
 
+def require_setup(user: User | None = Depends(current_user)) -> User:
+    """Setup & status: the admin, and in the office-only Mail Desk also the office's own staff login."""
+    if not user or not (user.role == "admin" or (_MAIL_ONLY and user.role == "staff")):
+        raise HTTPException(403, "Not allowed")
+    return user
+
+
 def full_profile(user: User | None) -> dict:
     """Account profile + (for the demo student) private ERP-derived details like attendance."""
     if not user:
@@ -92,14 +122,65 @@ class LoginIn(BaseModel):
     password: str
 
 
+_LOGIN_FAILS: dict[str, list[float]] = {}   # key (email or ip) -> times of recent wrong passwords
+_LOGIN_MAX, _LOGIN_WINDOW = 5, 15 * 60
+
+
+def _login_blocked(email: str, ip: str) -> bool:
+    import time
+    now = time.time()
+    for k in (email, "ip:" + ip):
+        _LOGIN_FAILS[k] = [t for t in _LOGIN_FAILS.get(k, []) if now - t < _LOGIN_WINDOW]
+    return len(_LOGIN_FAILS[email]) >= _LOGIN_MAX or len(_LOGIN_FAILS["ip:" + ip]) >= 4 * _LOGIN_MAX
+
+
+def _login_failed(email: str, ip: str) -> None:
+    import time
+    for k in (email, "ip:" + ip):
+        _LOGIN_FAILS.setdefault(k, []).append(time.time())
+    try:
+        from app.mail import runlog
+        runlog.log("SIGN-IN", f"wrong password for {email} from {ip}")
+    except Exception:
+        pass
+
+
 @app.post("/api/auth/login")
-def login(body: LoginIn, db: Session = Depends(get_db)):
-    u = db.query(User).filter_by(email=body.email.lower().strip()).one_or_none()
+def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
+    email = body.email.lower().strip()
+    ip = request.client.host if request.client else "?"
+    if _login_blocked(email, ip):
+        raise HTTPException(429, "Too many wrong passwords. Try again in 15 minutes.")
+    u = db.query(User).filter_by(email=email).one_or_none()
     if not u or not verify_password(body.password, u.password_hash):
+        _login_failed(email, ip)
         raise HTTPException(401, "Invalid email or password")
+    _LOGIN_FAILS.pop(email, None)
     db.add(AuditLog(user_id=u.id, action="login"))
     db.commit()
     return {"token": create_token(u.id, u.role), "user": {"id": u.id, "name": u.name, "role": u.role, "email": u.email}}
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@app.post("/api/auth/password")
+def change_password(body: PasswordIn, user: User | None = Depends(current_user), db: Session = Depends(get_db)):
+    """Staff set their own password (at least 10 characters)."""
+    from app.auth.security import hash_password
+    if not user:
+        raise HTTPException(401, "Sign in first")
+    if not verify_password(body.current, user.password_hash):
+        raise HTTPException(400, "The current password is not right")
+    if len(body.new) < 10:
+        raise HTTPException(400, "Choose a new password of at least 10 characters")
+    u = db.get(User, user.id)
+    u.password_hash = hash_password(body.new)
+    db.add(AuditLog(user_id=u.id, action="password_changed"))
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/me")
@@ -550,6 +631,184 @@ def circulars_archive(file: str, department: str = "", user: User = Depends(requ
     return {"ok": True}
 
 
+# ---- the office's FAQ: staff edit / add / delete answers or upload a new Excel; the next email uses it
+def _faq_team(user: User, department: str) -> dict:
+    from app.mail import drafter
+    offices = _offices(user)
+    dept = department or (offices[0] if len(offices) == 1 else "")
+    if dept not in offices or not drafter.team(dept).get("faq_file"):
+        raise HTTPException(403 if department else 400, "Choose an office with its own FAQ")
+    return {**drafter.team(dept), "department": dept}
+
+
+class FaqIn(BaseModel):
+    id: int | None = None
+    topic: str = ""
+    question: str
+    reply: str
+    staff_note: str = ""
+
+
+def _faq_audit(db: Session, user: User, action: str, detail: dict) -> None:
+    from app.mail import runlog
+    db.add(AuditLog(user_id=user.id, action=action, detail=detail))
+    db.commit()
+    runlog.log("FAQ", f"{action.replace('faq_', '').replace('_', ' ')} by {user.email}: {detail}")
+
+
+@app.get("/api/mail/faq")
+def faq_list(department: str = "", user: User = Depends(require_mail_user)):
+    from app.mail import faq_admin
+    from app.mail import faq_remote
+    t = _faq_team(user, department)
+    shared = None
+    if faq_remote.shared_url(t["department"]):
+        st = faq_remote.state(t["faq_file"])
+        shared = {k: st.get(k) for k in ("web_url", "name", "synced_at", "checked_at", "modified_by", "modified_at", "error")}
+    return {"department": t["department"], "team": t["team"], "shared": shared, **faq_admin.listing(t["faq_file"])}
+
+
+def _not_shared(t: dict) -> None:
+    from app.mail import faq_remote
+    if faq_remote.shared_url(t["department"]):
+        raise HTTPException(409, "This office's FAQ comes from its shared Excel: edit the Excel (changes are used within a "
+                                 "minute). Changes made here would be overwritten.")
+
+
+@app.post("/api/mail/faq")
+def faq_save(body: FaqIn, department: str = "", user: User = Depends(require_mail_user), db: Session = Depends(get_db)):
+    from app.mail import faq_admin
+    t = _faq_team(user, department)
+    _not_shared(t)
+    try:
+        row = faq_admin.upsert(t["faq_file"], body.model_dump(), user.email)
+    except KeyError as e:
+        raise HTTPException(404, "FAQ not found") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    _faq_audit(db, user, "faq_edited" if body.id else "faq_added", {"id": row["id"], "topic": row["topic"]})
+    return row
+
+
+@app.delete("/api/mail/faq/{faq_id}")
+def faq_delete(faq_id: int, department: str = "", user: User = Depends(require_mail_user), db: Session = Depends(get_db)):
+    from app.mail import faq_admin
+    t = _faq_team(user, department)
+    _not_shared(t)
+    try:
+        faq_admin.delete(t["faq_file"], faq_id, user.email)
+    except KeyError as e:
+        raise HTTPException(404, "FAQ not found") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    _faq_audit(db, user, "faq_deleted", {"id": faq_id})
+    return {"ok": True}
+
+
+@app.post("/api/mail/faq/upload")
+async def faq_upload(file: UploadFile = File(...), department: str = Form(""), user: User = Depends(require_mail_user),
+                     db: Session = Depends(get_db)):
+    from app.mail import faq_admin
+    t = _faq_team(user, department)
+    _not_shared(t)
+    try:
+        n = faq_admin.replace_file(t["faq_file"], await file.read(), file.filename or "", user.email)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    _faq_audit(db, user, "faq_replaced_by_upload", {"file": file.filename, "faqs": n})
+    return {"ok": True, "faqs": n}
+
+
+@app.get("/api/mail/faq/download")
+def faq_download(department: str = "", user: User = Depends(require_mail_user)):
+    from fastapi.responses import FileResponse
+    from app.mail import faq as F
+    t = _faq_team(user, department)
+    return FileResponse(F._path(t["faq_file"]), filename="FAQ.xlsx")
+
+
+@app.post("/api/mail/faq/sync")
+def faq_sync_now(department: str = "", user: User = Depends(require_mail_user)):
+    """Check the shared FAQ Excel now instead of waiting for the next minute."""
+    from app.mail import faq_remote
+    t = _faq_team(user, department)
+    return {"result": faq_remote.sync(t["department"], t["faq_file"])}
+
+
+@app.post("/api/mail/faq/restore/{name}")
+def faq_restore(name: str, department: str = "", user: User = Depends(require_mail_user), db: Session = Depends(get_db)):
+    from app.mail import faq_admin
+    t = _faq_team(user, department)
+    _not_shared(t)
+    try:
+        faq_admin.restore(t["faq_file"], name, user.email)
+    except KeyError as e:
+        raise HTTPException(404, "Backup not found") from e
+    _faq_audit(db, user, "faq_restored", {"backup": name})
+    return {"ok": True}
+
+
+class TryIn(BaseModel):
+    subject: str = ""
+    body: str
+
+
+@app.post("/api/mail/faq/try")
+def faq_try(body: TryIn, department: str = "", user: User = Depends(require_mail_user)):
+    """Draft a reply to a sample email with the current FAQ and circulars. Nothing is saved or sent."""
+    from app.mail import drafter
+    t = _faq_team(user, department)
+    item = {"id": 0, "from_name": "Student", "subject": body.subject, "body_text": body.body}
+    out = drafter.office_draft(item, t["department"])
+    ex = out.get("extracted") or {}
+    return {"matched": ex.get("matched") or "", "request_type": out.get("request_type"),
+            "suggested_department": ex.get("suggested_department"), "draft_body": out.get("draft_body"),
+            "warnings": out.get("warnings") or []}
+
+
+# ---- setup (admin): connect the office's mailbox from the website, status of every part, today's log
+class ConnectIn(BaseModel):
+    client_id: str
+    tenant_id: str
+    mailbox: str
+    faq_location: str = ""
+
+
+@app.get("/api/mail/setup/status")
+def setup_status(admin: User = Depends(require_setup)):
+    from app.mail import golive
+    return {"checks": golive.checks(), "connect": {k: v for k, v in golive.web.items() if k != "password"}}
+
+
+@app.post("/api/mail/setup/connect")
+def setup_connect(body: ConnectIn, admin: User = Depends(require_setup), db: Session = Depends(get_db)):
+    from app.mail import golive
+    try:
+        out = golive.web_start(body.client_id, body.tenant_id, body.mailbox, body.faq_location)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    db.add(AuditLog(user_id=admin.id, action="mailbox_connect_started", detail={"mailbox": body.mailbox}))
+    db.commit()
+    return out
+
+
+@app.get("/api/mail/setup/connect")
+def setup_connect_progress(admin: User = Depends(require_setup)):
+    """Waiting for the code / done (with the office's new login and password) / failed (with the reason)."""
+    from app.mail import golive
+    return dict(golive.web)
+
+
+@app.get("/api/mail/setup/log")
+def setup_log(lines: int = 300, admin: User = Depends(require_setup)):
+    """Today's run log (every email, every step, every restart), newest last."""
+    from datetime import date
+    from app.mail import runlog
+    f = runlog.log_dir() / f"mail-{date.today():%Y-%m-%d}.log"
+    text_ = f.read_text(encoding="utf-8", errors="replace").splitlines()[-max(10, min(lines, 2000)):] if f.exists() else []
+    return {"file": str(f), "lines": text_}
+
+
 # ---- the mail record: conversations by student and topic (staff see only their own department)
 @app.get("/api/mail/records")
 def mail_records(q: str = "", status: str = "", topic: str = "", date_from: str = "", date_to: str = "",
@@ -619,7 +878,9 @@ def mail_get(item_id: int, user: User = Depends(require_mail_user)):
 
 @app.post("/api/mail/demo")
 def mail_demo(reset: bool = False, admin: User = Depends(require_admin)):
-    n = mail.reset_demo(admin.id) if reset else mail.load_demo(admin.id)
+    if _MAIL_ONLY:  # live office mailbox: no sample emails
+        raise HTTPException(404, "Not available")
+    n =mail.reset_demo(admin.id) if reset else mail.load_demo(admin.id)
     return {"added": n}
 
 
@@ -661,3 +922,16 @@ def mail_reject(item_id: int, user: User = Depends(require_mail_user)):
 def health(db: Session = Depends(get_db)):
     db.execute(text("select 1"))
     return {"ok": True}
+
+
+# ---- the built website (frontend/dist), served by this same process when present (deployment: one port)
+_DIST = Path(get_settings().frontend_dist)
+if (_DIST / "index.html").is_file():
+    @app.get("/{path:path}", include_in_schema=False)
+    def website(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        f = (_DIST / path).resolve()
+        if path and f.is_file() and _DIST.resolve() in f.parents:
+            return FileResponse(f)
+        return FileResponse(_DIST / "index.html")  # the app's own pages (/mail, /login...) are handled in the browser

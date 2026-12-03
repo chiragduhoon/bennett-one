@@ -421,3 +421,86 @@ def test_office_question_without_faq_gets_holding_reply_not_documents(tmp_path, 
     body = real_holding({"from_name": "Riya", "subject": "q", "body_text": "q"}, {"department": "academics_exams"},
                            chat=chat, question=True)
     assert body.count("[") == 1 and d.ANSWER_LINE in body and d.DECISION_LINE not in body
+
+
+def test_run_log_writes_one_line_per_step_and_repeated_errors_once(tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.mail import runlog
+    monkeypatch.setattr(get_settings(), "mail_log_dir", str(tmp_path))
+    monkeypatch.setattr(runlog, "_last_error", None)
+    runlog.log("RECEIVED", '"Admit card" from A Student', 7)
+    for _ in range(3):
+        runlog.error_once("Outlook check", "network down")
+    runlog.recovered("Outlook check")
+    lines = next(tmp_path.glob("mail-*.log")).read_text(encoding="utf-8").splitlines()
+    assert "#7" in lines[0] and "RECEIVED" in lines[0]
+    assert sum("network down" in x for x in lines) == 1
+    assert "working again" in lines[-1]
+
+
+def test_run_log_never_breaks_drafting_when_folder_is_unwritable(monkeypatch, tmp_path):
+    from app.config import get_settings
+    from app.mail import runlog
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setattr(get_settings(), "mail_log_dir", str(blocker / "sub"))
+    runlog.log("DRAFTED", "in 3 s", 1)  # no exception
+
+
+def test_mail_only_every_email_in_the_mailbox_is_the_offices(monkeypatch):
+    from app.config import get_settings
+    from app.mail import drafter
+    monkeypatch.setattr(get_settings(), "mail_only_office", "")
+    assert drafter.department_for_mailbox("coeoffice@bennett.edu.in") is None
+    monkeypatch.setattr(get_settings(), "mail_only_office", "academics_exams")
+    assert drafter.department_for_mailbox("coeoffice@bennett.edu.in") == "academics_exams"
+    assert drafter.department_for_mailbox(None) == "academics_exams"
+    assert drafter.department_for_mailbox("housekeeping@bennett.demo") == "hostel_housekeeping"  # a known mailbox keeps its own
+
+
+def test_mail_only_guard_blocks_everything_but_mail(monkeypatch):
+    import asyncio
+    from app import main
+    monkeypatch.setattr(main, "_MAIL_ONLY", True)
+
+    class Req:
+        def __init__(self, path):
+            self.url = type("U", (), {"path": path})()
+
+    async def nxt(_):
+        return "passed"
+    run = lambda p: asyncio.run(main.mail_only_guard(Req(p), nxt))
+    assert run("/api/chat").status_code == 404 and run("/api/admin/conflicts").status_code == 404
+    assert run("/api/mail/faq") == "passed" and run("/api/auth/login") == "passed" and run("/api/me") == "passed"
+    assert run("/mail") == "passed"  # the website itself
+
+
+def test_drafts_end_with_the_office_signature_only():
+    from app.mail import drafter
+    assert "BENNETT ONE" not in drafter.sign_off("academics_exams")
+    assert drafter.sign_off("academics_exams").rstrip().endswith("(Mon–Fri, 9:00 AM–5:30 PM)")
+
+
+def test_login_locks_after_five_wrong_passwords():
+    from app import main as M
+    M._LOGIN_FAILS.clear()
+    for _ in range(5):
+        assert not M._login_blocked("coe@x.in", "1.2.3.4")
+        M._login_failed("coe@x.in", "1.2.3.4")
+    assert M._login_blocked("coe@x.in", "1.2.3.4")          # this account is locked for 15 minutes
+    assert not M._login_blocked("admin@x.in", "5.6.7.8")    # others are not
+    M._LOGIN_FAILS.clear()
+
+
+def test_setup_page_open_to_office_login_only_in_mail_only(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app import main as M
+    staff, admin, student = (type("U", (), {"role": r})() for r in ("staff", "admin", "student"))
+    monkeypatch.setattr(M, "_MAIL_ONLY", True)
+    assert M.require_setup(staff) is staff and M.require_setup(admin) is admin
+    with pytest.raises(HTTPException):
+        M.require_setup(student)
+    monkeypatch.setattr(M, "_MAIL_ONLY", False)
+    with pytest.raises(HTTPException):
+        M.require_setup(staff)

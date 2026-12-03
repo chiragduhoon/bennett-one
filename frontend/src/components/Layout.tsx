@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { GraduationCap, LogIn, LogOut, Menu, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useAuth } from "../lib/auth";
+import { MAIL_ONLY } from "../lib/mode";
+import ChangePassword from "./ChangePassword";
 
 // Navigation depends on who is using the platform: admission tools for applicants,
 // academic tools for enrolled students, knowledge management for administrators.
@@ -31,6 +33,7 @@ const NAV_BY_ROLE: Record<string, { to: string; label: string }[]> = {
   admin: [
     { to: "/mail", label: "Mail Desk" },
     { to: "/mail/records", label: "Mail Records" },
+    { to: "/mail/setup", label: "Mail setup" },
     { to: "/admin", label: "Admin Console" },
     { to: "/policies", label: "Document Library" },
     { to: "/programmes", label: "Programmes" },
@@ -41,18 +44,21 @@ export default function Layout() {
   const { me, logout } = useAuth();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
-  const links = NAV_BY_ROLE[me.role] || NAV_BY_ROLE.prospective;
+  const mailLinks = NAV_BY_ROLE.staff.filter(l => l.to.startsWith("/mail"));
+  const links = MAIL_ONLY ? (me.role === "admin" || me.role === "staff" ? [...mailLinks, { to: "/mail/setup", label: "Setup & status" }]
+    : me.role === "prospective" ? [] : mailLinks)
+    : NAV_BY_ROLE[me.role] || NAV_BY_ROLE.prospective;
   return (
     <div className="flex min-h-screen flex-col">
       <div className="bg-bu-navy text-[12px] text-white/80">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-1.5">
-          <span className="flex items-center gap-1.5"><ShieldCheck size={13} className="text-bu-cyan" /> Answers grounded in official Bennett University documents</span>
+          <span className="flex items-center gap-1.5"><ShieldCheck size={13} className="text-bu-cyan" /> {MAIL_ONLY ? "Mail Desk · drafts go to Outlook; staff review and send every reply" : "Answers grounded in official Bennett University documents"}</span>
           <a href="https://www.bennett.edu.in" target="_blank" rel="noreferrer" className="hidden hover:text-white sm:block">bennett.edu.in ↗</a>
         </div>
       </div>
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
-          <Link to="/" className="flex shrink-0 items-center gap-3">
+          <Link to={MAIL_ONLY ? "/mail" : "/"} className="flex shrink-0 items-center gap-3">
             <img src="/brand/logo-naac.png" alt="Bennett University — NAAC A+" className="h-9 w-auto" />
             <span className="hidden h-8 w-px bg-slate-200 md:block" />
             <span className="hidden font-display text-[15px] font-bold tracking-wide text-bu-navy md:block">
@@ -68,7 +74,7 @@ export default function Layout() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2 lg:ml-2">
-            <button onClick={() => nav("/chat")} className="btn-primary hidden whitespace-nowrap sm:inline-flex"><Sparkles size={16} /> Ask Bennett ONE</button>
+            {!MAIL_ONLY && <button onClick={() => nav("/chat")} className="btn-primary hidden whitespace-nowrap sm:inline-flex"><Sparkles size={16} /> Ask Bennett ONE</button>}
             {me.role === "prospective" ? (
               <Link to="/login" className="btn-ghost"><LogIn size={16} /> <span className="hidden sm:inline">Sign in</span></Link>
             ) : (
@@ -77,7 +83,8 @@ export default function Layout() {
                   <div className="text-sm font-semibold">{me.name}</div>
                   <div className="text-[11px] text-slate-500">{me.role === "student" ? `${me.school} · Sem ${me.semester}` : me.role === "staff" ? (me as { mailbox?: string }).mailbox : me.role}</div>
                 </div>
-                <button onClick={() => { logout(); nav("/"); }} className="btn-ghost px-2.5" title="Sign out"><LogOut size={16} /></button>
+                {(me.role === "staff" || me.role === "admin") && <ChangePassword />}
+                <button onClick={() => { logout(); nav(MAIL_ONLY ? "/login" : "/"); }} className="btn-ghost px-2.5" title="Sign out"><LogOut size={16} /></button>
               </div>
             )}
             <button className="btn-ghost px-2.5 lg:hidden" onClick={() => setOpen(!open)} aria-label="Menu">{open ? <X size={18} /> : <Menu size={18} />}</button>
@@ -85,13 +92,16 @@ export default function Layout() {
         </div>
         {open && (
           <nav className="border-t border-slate-100 px-4 py-2 lg:hidden">
-            {[...links, { to: "/chat", label: "Ask Bennett ONE" }].map(l => (
+            {(MAIL_ONLY ? links : [...links, { to: "/chat", label: "Ask Bennett ONE" }]).map(l => (
               <NavLink key={l.to} to={l.to} end onClick={() => setOpen(false)} className="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{l.label}</NavLink>
             ))}
           </nav>
         )}
       </header>
       <main className="flex-1"><Outlet /></main>
+      {MAIL_ONLY ? <footer className="mt-16 border-t border-slate-200 py-4 text-center text-xs text-slate-500">
+        BENNETT ONE Mail Desk · Bennett University, Greater Noida · drafts only: replies are sent by staff from Outlook
+      </footer> :
       <footer className="mt-16 bg-bu-navy text-white/70">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 md:grid-cols-4">
           <div className="md:col-span-2">
@@ -119,7 +129,7 @@ export default function Layout() {
           </div>
         </div>
         <div className="border-t border-white/10 py-4 text-center text-xs text-white/50">Plot No. 8-11, Tech Zone II, Greater Noida 201310 · Established under U.P. Act No. 24 of 2016</div>
-      </footer>
+      </footer>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import "./index.css";
 import { AuthProvider } from "./lib/auth";
 import Layout from "./components/Layout";
@@ -15,6 +15,9 @@ import Admin from "./pages/Admin";
 import MailDesk from "./pages/MailDesk";
 import MailRecords from "./pages/MailRecords";
 import Login from "./pages/Login";
+import MailHome from "./pages/MailHome";
+import MailSetup from "./pages/MailSetup";
+import { MAIL_ONLY } from "./lib/mode";
 
 // University logos/photos live in public/brand/, which is not committed (official brand assets).
 // On a fresh clone they are missing, so hide broken images instead of showing broken-image icons.
@@ -28,6 +31,14 @@ createRoot(document.getElementById("root")!).render(
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          {MAIL_ONLY ? <Route element={<Layout />}>
+            <Route index element={<MailHome />} />
+            <Route path="mail" element={<MailDesk />} />
+            <Route path="mail/records" element={<MailRecords />} />
+            <Route path="mail/setup" element={<MailSetup />} />
+            <Route path="login" element={<Login />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route> :
           <Route element={<Layout />}>
             <Route index element={<Landing />} />
             <Route path="chat" element={<Chat />} />
@@ -45,8 +56,9 @@ createRoot(document.getElementById("root")!).render(
             <Route path="admin" element={<Admin />} />
             <Route path="mail" element={<MailDesk />} />
             <Route path="mail/records" element={<MailRecords />} />
+            <Route path="mail/setup" element={<MailSetup />} />
             <Route path="login" element={<Login />} />
-          </Route>
+          </Route>}
         </Routes>
       </BrowserRouter>
     </AuthProvider>

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { AlertTriangle, BarChart3, Download, FileStack, GitCompareArrows, Loader2, MessagesSquare, PencilLine, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, BarChart3, BookOpenCheck, Download, FileStack, GitCompareArrows, Loader2, MessagesSquare, PencilLine, RefreshCw, Search } from "lucide-react";
 import Circulars from "../components/Circulars";
+import FaqEditor from "../components/FaqEditor";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { MAIL_ONLY } from "../lib/mode";
 
 type Row = { thread_id: number; subject: string; student_email: string | null; student_name: string | null; enrollment_no: string | null;
   department: string | null; topic: string | null; status: string; opened_at: string | null; last_activity_at: string | null;
@@ -23,7 +25,7 @@ const day = (s: string | null) => (s ? s.replace("T", " ").slice(0, 16) : "");
 
 export default function MailRecords() {
   const { me, ready } = useAuth();
-  const [tab, setTab] = useState<"conversations" | "stats" | "quality" | "conflicts" | "circulars">("conversations");
+  const [tab, setTab] = useState<"conversations" | "stats" | "quality" | "conflicts" | "circulars" | "faq">("conversations");
   const [f, setF] = useState({ q: "", status: "", topic: "", date_from: "", date_to: "", overdue: false });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -57,9 +59,11 @@ export default function MailRecords() {
       <div className="mt-4 flex flex-wrap gap-2">
         <button className={`btn-ghost ${tab === "conversations" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("conversations")}><MessagesSquare size={15} /> Conversations</button>
         <button className={`btn-ghost ${tab === "stats" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("stats")}><BarChart3 size={15} /> Statistics</button>
+        {!MAIL_ONLY && <>
         <button className={`btn-ghost ${tab === "quality" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("quality")}><PencilLine size={15} /> Reply quality</button>
-        <button className={`btn-ghost ${tab === "conflicts" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("conflicts")}><GitCompareArrows size={15} /> Conflicts</button>
+        <button className={`btn-ghost ${tab === "conflicts" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("conflicts")}><GitCompareArrows size={15} /> Conflicts</button></>}
         <button className={`btn-ghost ${tab === "circulars" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("circulars")}><FileStack size={15} /> Circulars</button>
+        <button className={`btn-ghost ${tab === "faq" ? "bg-bu-blue/10 text-bu-blue" : ""}`} onClick={() => setTab("faq")}><BookOpenCheck size={15} /> FAQ</button>
       </div>
       {msg && <p className="mt-2 text-sm text-red-600">{msg}</p>}
 
@@ -155,6 +159,7 @@ export default function MailRecords() {
       </div>}
 
       {tab === "circulars" && <Circulars />}
+      {tab === "faq" && <FaqEditor />}
     </div>
   );
 }
