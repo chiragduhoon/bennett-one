@@ -68,8 +68,11 @@ def load_faq(path: str) -> list[Faq]:
 @lru_cache(maxsize=8)
 def _load_faq(path: str, _mtime: float) -> tuple[Faq, ...]:
     import openpyxl
-    ws = openpyxl.load_workbook(path, read_only=True, data_only=True).worksheets[0]
-    rows = [[("" if v is None else str(v).strip()) for v in r] for r in ws.iter_rows(values_only=True)]
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:  # read-only workbooks keep the file open until closed (on Windows that blocks saving a new version)
+        rows = [[("" if v is None else str(v).strip()) for v in r] for r in wb.worksheets[0].iter_rows(values_only=True)]
+    finally:
+        wb.close()
     rows = [r for r in rows if any(r)]
     if not rows:
         return ()
@@ -263,7 +266,7 @@ def classify(subject: str, body: str, faqs: list[Faq], secs: list[tuple[str, Not
                             f"- \"{(e.get('subject') or '')[:80]}: {e['body'][:220]}\" -> {lab}" for e, lab in shown))
     faq_list = "\n".join(f"F{f.id}. [{f.topic}] {f.question}" for f in faqs)
     sec_list = "\n".join(f"{k}. [{n.relates_to or n.title}] {h}" for k, n, h, _ in secs)
-    schema = ('{"faq": ["F<n>", ...at most 2], "notice": ["N<n>", ...at most 2], "belongs": true|false, '
+    schema = ('{"faq": ["F<n>", ...at most 2], "notice": ["N<n>", ...at most 3], "belongs": true|false, '
               '"other_department": "' + "|".join(DEPARTMENTS) + '|null", '
               '"summary": "one short sentence: what the sender wants", '
               '"details": {"enrollment_no": "or null", "course_code": "or null", "exam_date": "or null", '
@@ -281,9 +284,14 @@ def classify(subject: str, body: str, faqs: list[Faq], secs: list[tuple[str, Not
               "If the email asks for an exception, a personal decision, or a make-up/special exam (e.g. missed an exam due to "
               "illness), return faq [] and notice [] so staff answer it.\n"
               "notice: circular section(s) that answer a specific question about dates, timings, rules, fees or steps.\n"
-              "Pick the FEWEST items: ONE per question the email asks. A second item only if the email clearly asks a "
-              "second, different question (e.g. 'when does it start, and can I leave early?' = the dates section + the "
-              "leaving-the-hall section). Prefer an FAQ over a circular when both answer the same question.\n"
+              "Pick the FEWEST items: ONE per question or problem the email raises. A second item only if the email clearly "
+              "raises a second, different point (e.g. 'when does it start, and can I leave early?' = the dates section + "
+              "the leaving-the-hall section). Prefer an FAQ over a circular when both answer the same question.\n"
+              "Cover EVERY point the student raises, before adding a second item for the same point: if they say they "
+              "cannot find, locate, download or access something, include the section with the STEPS to do it (e.g. 'How "
+              "to Download...'), even if they also ask about a deadline or a fee.\n"
+              "If a section you chose leads to a charge, fine or fee that ANOTHER section states (e.g. a duplicate admit "
+              "card and the 'Duplicate ... Fee' section), include that fee section too: the student needs the cost.\n"
               "Do not confuse: the university IDENTITY CARD (lost ID card -> duplicate ID from the Registrar office) is not "
               "the exam ADMIT CARD / hall ticket; RESULT declaration dates are not EXAM dates; coursework and assignment "
               "deadlines belong to the faculty, not this office.\n"
@@ -357,7 +365,7 @@ def normalise(raw, faqs: list[Faq], secs: list[tuple[str, Notice, str, str]]) ->
     details = {k: str(det[k]).strip() for k in DETAIL_KEYS
                if det.get(k) not in (None, "") and str(det[k]).strip().lower() not in ("null", "none", "n/a")}
     missing = [k for k in raw.get("missing_details") or [] if k in DETAIL_KEYS and k not in details]
-    return {"belongs": belongs, "faq_ids": faq_ids[:2] if belongs else [], "notice_keys": list(dict.fromkeys(notice_keys))[:2] if belongs else [],
+    return {"belongs": belongs, "faq_ids": faq_ids[:2] if belongs else [], "notice_keys": list(dict.fromkeys(notice_keys))[:3] if belongs else [],
             "other_department": other, "summary": str(raw.get("summary") or "").strip()[:300],
             "details": details, "missing": missing,
             "personal_request": str(raw.get("request_kind") or "").strip().lower().startswith("personal")}

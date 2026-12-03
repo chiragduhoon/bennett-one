@@ -39,11 +39,17 @@ def department_for_mailbox(address: str | None) -> str | None:
     """Which department owns this mailbox (the email's To address)? None if it isn't a department mailbox."""
     a = (address or "").strip().lower()
     if not a:
-        return None
+        return _only_office()
     for dept, v in routing().items():  # the department's mailbox, or a real address it also owns (aliases)
         if a in [(x or "").lower() for x in [v.get("mailbox"), *(v.get("aliases") or [])]]:
             return dept
-    return None
+    return _only_office()
+
+
+def _only_office() -> str | None:
+    """In a mail-only deployment for one office, every email in the connected mailbox is that office's."""
+    from app.config import get_settings
+    return get_settings().mail_only_office or None
 
 
 def greeting(name: str | None) -> str:
@@ -55,8 +61,8 @@ def greeting(name: str | None) -> str:
 
 def sign_off(dept: str) -> str:
     t = team(dept)
-    return ((t.get("closing") or "Warm regards,") + "\n" + t["signature"] +
-            "\n\n_This reply was prepared with the help of BENNETT ONE and reviewed by our staff before sending._")
+    # ends with the office's own signature only (a person reviews and sends every reply)
+    return (t.get("closing") or "Warm regards,") + "\n" + t["signature"]
 
 
 def reference(dept: str, item_id: int) -> str:

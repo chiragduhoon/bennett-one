@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.db.models import AuditLog, Base, MailContact, MailDraftVersion, MailItem, MailMessage, MailThread, User
 from app.db.session import SessionLocal, engine
 from app.agents import safety
-from app.mail import drafter, outlook, records
+from app.mail import drafter, outlook, records, runlog
 from app.mail.triage import triage
 
 _q: queue.Queue[int] = queue.Queue()
@@ -39,10 +39,16 @@ def ensure_table() -> None:
 
 
 def ensure_staff_users() -> None:
-    """One staff login per department mailbox. Staff see only their own department's emails."""
+    """One staff login per department mailbox. Staff see only their own department's emails.
+    Not in a mail-only deployment: there the office's login is made by `app.mail.golive` with its own password."""
+    if get_settings().mail_only_office:
+        return
     db = SessionLocal()
     try:
+        only = get_settings().mail_only_office
         for dept, cfg in drafter.routing().items():
+            if only and dept != only:
+                continue  # mail-only deployment: just this office's login
             box = (cfg.get("mailbox") or "").lower()
             if not box:
                 continue
@@ -82,6 +88,8 @@ def process(item_id: int) -> None:
             return
         m.status = "drafting"
         db.commit()
+        t0 = datetime.now()
+        runlog.log("DRAFTING", f'"{m.subject or "(no subject)"}" from {m.from_name or "unknown sender"}', m.id)
         item = {"id": m.id, "from_name": m.from_name, "subject": m.subject, "body_text": m.body_text}
         owner = drafter.department_for_mailbox(m.to_email)
         if drafter.office_mode(owner) and not safety.detect(f"{m.subject}\n{m.body_text}"):
@@ -114,6 +122,12 @@ def process(item_id: int) -> None:
         m.status = "drafted"
         m.warnings = m.warnings + records.on_drafted(db, m)  # version history, topic, details; repeat-contact note
         db.commit()
+        ex = m.extracted or {}
+        how = ex.get("matched") or ex.get("topic") or ""
+        runlog.log("READ AS", f"{m.request_type or '?'} · department {m.department or '?'}"
+                   + (f" · used: {how}" if how else "") + (f" · suggested office: {ex['suggested_department']}"
+                                                            if ex.get("suggested_department") else ""), m.id)
+        runlog.log("DRAFTED", f"in {(datetime.now() - t0).total_seconds():.0f} s · {len(m.warnings or [])} note(s) for staff", m.id)
         if m.source == "outlook" and get_settings().mail_auto_outlook_draft:
             _save_to_outlook(db, m, user_id=None)  # straight into Outlook Drafts; a person still sends it
     except Exception as e:  # keep the email visible for manual handling
@@ -122,6 +136,7 @@ def process(item_id: int) -> None:
         if m:
             m.status, m.warnings = "error", [f"Drafting failed: {e}"[:400]]
             db.commit()
+        runlog.log("ERROR", f"drafting failed: {e}"[:400], item_id)
     finally:
         db.close()
 
@@ -140,8 +155,10 @@ def _save_to_outlook(db, m: MailItem, user_id: int | None) -> bool:
         m.warnings = [w for w in (m.warnings or []) if w != OUTLOOK_FAIL]
         _audit(db, user_id, "mail_saved_to_outlook" if user_id else "mail_auto_drafted_to_outlook", {"id": m.id})
         db.commit()
+        runlog.log("OUTLOOK", "draft saved in Outlook Drafts" + (" (after staff review)" if user_id else " (automatic)"), m.id)
         return True
-    except Exception:
+    except Exception as e:
+        runlog.log("ERROR", f"could not save the draft in Outlook: {e}"[:400], m.id)
         db.rollback()
         m = db.get(MailItem, m.id)
         m.warnings = [w for w in (m.warnings or []) if w != OUTLOOK_FAIL] + [OUTLOOK_FAIL]
@@ -210,9 +227,16 @@ def reset_demo(user_id: int | None = None) -> int:
     return load_demo(user_id)
 
 
+def after_golive(msgs: list[dict]) -> list[dict]:
+    """Only emails that arrived after go-live (MAIL_START_AFTER), so connecting a mailbox never drafts its old inbox.
+    Graph times are ISO UTC ("...Z"), so comparing the text compares the times."""
+    start = get_settings().mail_start_after.strip()
+    return [m for m in msgs if (m.get("received_at") or "") >= start] if start else msgs
+
+
 def sync_outlook(user_id: int | None = None) -> int:
     ensure_table()
-    msgs = outlook.list_unread()
+    msgs = after_golive(outlook.list_unread())
     db = SessionLocal()
     new = []
     try:
@@ -236,6 +260,8 @@ def sync_outlook(user_id: int | None = None) -> int:
             db.flush()
             records.on_incoming(db, m)  # student, conversation (follow-ups join it), the IN message
             new.append(m.id)
+            runlog.log("RECEIVED", f'"{m.subject or "(no subject)"}" from {m.from_name or "unknown sender"} to {to or "?"}'
+                       + (" (in Junk)" if msg.get("folder") == "junkemail" else ""), m.id)
         _audit(db, user_id, "mail_outlook_sync", {"new": len(new)})
         db.commit()
     finally:
@@ -262,6 +288,7 @@ def correct(item_id: int, label: str, user_id: int | None = None) -> None:
         m.extracted = {**(m.extracted or {}), "_corrected": label}
         m.status = "new"
         _audit(db, user_id, "mail_corrected", {"id": item_id, "label": label})
+        runlog.log("STAFF", f"corrected to {label}: re-drafting", item_id)
         db.commit()
     finally:
         db.close()
@@ -289,6 +316,7 @@ def redraft(item_id: int, user_id: int | None = None) -> None:
             raise KeyError(item_id)
         m.status = "new"
         _audit(db, user_id, "mail_redraft", {"id": item_id})
+        runlog.log("STAFF", "asked for a re-draft", item_id)
         db.commit()
     finally:
         db.close()
@@ -311,6 +339,7 @@ def approve(item_id: int, body: str, user_id: int | None = None) -> dict:
         m.draft_body = body
         m.reviewed_by, m.reviewed_at = user_id, datetime.now()
         _audit(db, user_id, "mail_approved", {"id": item_id, "edited": edited})
+        runlog.log("STAFF", "approved" + (" with edits" if edited else " unchanged"), item_id)
         db.commit()
         if m.source == "outlook":
             if not _save_to_outlook(db, m, user_id):  # replaces the automatic draft if there was one
@@ -334,6 +363,7 @@ def reject(item_id: int, user_id: int | None = None) -> dict:
         m.status, m.reviewed_by, m.reviewed_at = "rejected", user_id, datetime.now()
         records.on_rejected(db, m)
         _audit(db, user_id, "mail_rejected", {"id": item_id})
+        runlog.log("STAFF", "rejected the draft", item_id)
         db.commit()
         return as_dict(m)
     finally:
@@ -364,7 +394,7 @@ def get_item(item_id: int) -> dict | None:
 
 # ---------------------------------------------------------------- automatic: sync every minute, learn what was sent
 _sync_thread: threading.Thread | None = None
-auto_state: dict = {"last_run": None, "last_error": None, "last_new": 0}
+auto_state: dict = {"last_run": None, "last_error": None, "last_new": 0, "paused": False}
 
 
 def check_sent() -> int:
@@ -380,6 +410,7 @@ def check_sent() -> int:
             sent = outlook.sent_reply(m.conversation_id, since)
             if not sent:  # the draft was deleted without sending
                 m.status, m.outlook_draft_id = "drafted", None
+                runlog.log("STAFF", "deleted the Outlook draft without sending", m.id)
                 m.warnings = (m.warnings or []) + ["The Outlook draft was deleted without sending."]
             else:
                 ai = (m.extracted or {}).get("_ai_draft") or m.draft_body or ""
@@ -388,6 +419,7 @@ def check_sent() -> int:
                 m.edited = difflib.SequenceMatcher(None, _plain(ai), _plain(sent["text"])).ratio() < 0.97
                 records.on_sent(db, m)
                 _audit(db, None, "mail_sent_by_staff", {"id": m.id, "edited": m.edited})
+                runlog.log("SENT", "staff sent the reply from Outlook" + (" (edited)" if m.edited else " (unchanged)"), m.id)
             done += 1
         db.commit()
     finally:
@@ -405,14 +437,24 @@ def _plain(s: str) -> str:
 def _auto_sync_loop(every: int) -> None:
     import time
     while True:
+        if auto_state.get("paused"):  # a mailbox is being connected (go-live): wait
+            time.sleep(5)
+            continue
         try:
             if outlook.status().get("connected"):
                 auto_state["last_new"] = sync_outlook(None)
                 check_sent()
+                try:  # the office's shared FAQ Excel, if it has one (its own errors are logged and shown on the FAQ page)
+                    from app.mail import faq_remote
+                    faq_remote.sync_all()
+                except Exception as e:
+                    runlog.error_once("Shared FAQ Excel", e)
                 auto_state["last_error"] = None
+                runlog.recovered("Outlook check")
             auto_state["last_run"] = datetime.now().isoformat(timespec="seconds")
         except Exception as e:  # network blip, expired sign-in: try again next minute
             auto_state["last_error"] = str(e)[:300]
+            runlog.error_once("Outlook check", e)
         time.sleep(every)
 
 
@@ -421,6 +463,7 @@ def start_auto_sync() -> None:
     every = get_settings().mail_auto_sync_seconds
     if every <= 0 or (_sync_thread and _sync_thread.is_alive()):
         return
+    runlog.log("STARTED", f"Mail Desk started · checking Outlook every {every} s · log folder: {runlog.log_dir()}")
     _sync_thread = threading.Thread(target=_auto_sync_loop, args=(every,), daemon=True, name="mail-auto-sync")
     _sync_thread.start()
 
